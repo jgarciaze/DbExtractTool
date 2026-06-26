@@ -1,0 +1,78 @@
+trigger:
+  branches:
+    include:
+      - main
+      - feature/*
+  paths:
+    include:
+      - Scripts/*
+      - Modules/**
+
+pool:
+  vmImage: windows-latest
+
+steps:
+  - task: PowerShell@2
+    displayName: Install PSScriptAnalyzer
+    inputs:
+      targetType: inline
+      script: |
+        Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -ErrorAction Stop
+        Write-Host "PSScriptAnalyzer installed."
+
+  - task: PowerShell@2
+    displayName: Run PSScriptAnalyzer
+    inputs:
+      targetType: inline
+      script: |
+        $settings = if (Test-Path '.\PSScriptAnalyzerSettings.psd1') { '.\PSScriptAnalyzerSettings.psd1' } else { $null }
+        $results = Invoke-ScriptAnalyzer -Path . -Recurse -Severity Warning,Error -Settings $settings
+        if ($results) {
+            $results | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize
+            Write-Error "PSScriptAnalyzer found $($results.Count) issue(s). Fix before merging."
+            exit 1
+        }
+        Write-Host "PSScriptAnalyzer: no issues found." -ForegroundColor Green
+
+  - task: PowerShell@2
+    displayName: Install Pester
+    inputs:
+      targetType: inline
+      script: |
+        Install-Module Pester -Force -Scope CurrentUser -SkipPublisherCheck -ErrorAction Stop
+        Write-Host "Pester installed."
+
+  - task: PowerShell@2
+    displayName: Run Pester Tests
+    inputs:
+      targetType: inline
+      script: |
+        $config = New-PesterConfiguration
+        $config.Run.Path           = '.\Tests'
+        $config.Run.PassThru       = $true
+        $config.TestResult.Enabled = $true
+        $config.TestResult.OutputPath = 'TestResults.xml'
+        $config.Output.Verbosity   = 'Detailed'
+        $config.CodeCoverage.Enabled = $true
+        $config.CodeCoverage.Path = @('.\Modules\SqlExtractCore.psm1', '.\Modules\SqlExtractPhased.psm1', '.\Modules\SqlExtractDependencies.psm1')
+        $config.CodeCoverage.OutputPath = 'CoverageResults.xml'
+        $result = Invoke-Pester -Configuration $config
+        if ($result.FailedCount -gt 0) {
+            Write-Error "Pester: $($result.FailedCount) test(s) failed."
+            exit 1
+        }
+
+  - task: PublishTestResults@2
+    displayName: Publish Pester test results
+    condition: always()
+    inputs:
+      testResultsFormat: NUnit
+      testResultsFiles: TestResults.xml
+      testRunTitle: Pester
+
+  - task: PublishBuildArtifacts@1
+    displayName: Publish code coverage
+    condition: always()
+    inputs:
+      PathtoPublish: CoverageResults.xml
+      ArtifactName: CodeCoverage

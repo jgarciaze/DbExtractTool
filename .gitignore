@@ -1,0 +1,7 @@
+﻿TestOutput/
+TestOutputPhased/
+DDLWC/
+_backup_2026-04-07/
+TestRuns/
+*.log
+.claude/
